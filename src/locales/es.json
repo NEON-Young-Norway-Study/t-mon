@@ -81,6 +81,7 @@
   "visual.max_charts": "Esta página admite como máximo 8 gráficos.",
   "visual.max_filters": "Esta página admite como máximo 6 filtros.",
   "visual.y": "Valor (eje y)",
+  "visual.aggregation": "Agregar",
   "edit.mode.enable": "Editar",
   "edit.mode.manage": "Editar panel",
   "edit.mode.disable": "Listo",

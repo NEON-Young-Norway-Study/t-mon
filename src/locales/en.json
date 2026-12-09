@@ -81,6 +81,7 @@
   "visual.max_charts": "This page holds at most 8 charts.",
   "visual.max_filters": "This page holds at most 6 filters.",
   "visual.y": "Value (y axis)",
+  "visual.aggregation": "Aggregate",
   "edit.mode.enable": "Edit",
   "edit.mode.manage": "Edit dashboard",
   "edit.mode.disable": "Done",

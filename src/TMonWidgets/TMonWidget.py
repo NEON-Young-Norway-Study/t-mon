@@ -2895,10 +2895,14 @@ def edit_floater_create_panel():
                 html.Div(id='item-value-div', children=[
                     html.Span(I18n.t('visual.y'), style={'marginRight': '6px'}),
                     dcc.Dropdown(id='item-y', options=[], style={'marginRight': '8px'}),
+                    html.Button(I18n.t('visual.aggregation'), id='item-aggregation-toggle',
+                                n_clicks=0,
+                                style={'display': 'inline-block', 'marginLeft': '8px'}),
                     dcc.Dropdown(id='item-aggregation',
                                  options=[{'label': label, 'value': name}
                                           for name, label in AGGREGATION_LABELS.items()],
-                                 value='count', clearable=False),
+                                 value='value', clearable=False,
+                                 style={'display': 'none'}),
                 ], style={'display': 'none', 'marginBottom': '10px'}),
                 html.Div(id='item-target-div', children=[
                     html.Span(I18n.t('visual.target'), style={'marginRight': '6px'}),

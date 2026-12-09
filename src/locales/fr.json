@@ -81,6 +81,7 @@
   "visual.max_charts": "Cette page contient au plus 8 graphiques.",
   "visual.max_filters": "Cette page contient au maximum 6 filtres.",
   "visual.y": "Valeur (axe y)",
+  "visual.aggregation": "Agréger",
   "edit.mode.enable": "Modifier",
   "edit.mode.manage": "Modifier le tableau de bord",
   "edit.mode.disable": "Terminé",

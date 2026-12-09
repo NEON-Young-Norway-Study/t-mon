@@ -24,13 +24,14 @@ from TMonWidgets.ValueLabels import full_url_map, hover_values, shorten_url_valu
 CHART_TYPES = ("bar", "line", "pie", "scatter")
 
 # How the statements of a group are reduced to the number a bar or a point shows.
-AGGREGATIONS = ("count", "sum", "mean", "nunique")
+AGGREGATIONS = ("count", "sum", "mean", "nunique", "value")
 
 AGGREGATION_LABELS = {
     "count": "number of statements",
     "sum": "sum",
     "mean": "mean",
     "nunique": "number of different values",
+    "value": "value",
 }
 
 # Choice offered where a chart counts statements rather than measuring a value.
@@ -210,6 +211,8 @@ def describe(spec):
     y = spec.get("y") or COUNT_LABEL
     if y == COUNT_LABEL:
         return f"{x} - number of statements"
+    if spec.get("aggregation") == "value":
+        return f"{y.split('.')[-1]} by {x}"
     measure = AGGREGATION_LABELS.get(spec.get("aggregation"), spec.get("aggregation"))
     return f"{measure} of {y.split('.')[-1]} by {x}"
 
@@ -251,6 +254,7 @@ def build_chart(df, spec):
         return no_data_figure(10)
     x, y, aggregation = spec["x"], spec["y"], spec["aggregation"]
     counting = y == COUNT_LABEL or aggregation == "count"
+    showing_values = aggregation == "value" and y != COUNT_LABEL
     if counting:
         # Counting is a complete aggregation in its own right. The form may
         # retain a numeric y selection while count is selected, so do not route
@@ -282,6 +286,11 @@ def build_chart(df, spec):
     if counting:
         summarised = grouped.size().rename(COUNT_LABEL).reset_index()
         value_column, value_label = COUNT_LABEL, "statements"
+    elif showing_values:
+        # Keep each statement's selected y value instead of collapsing the rows
+        # into one statistic per x category.
+        summarised = data[[x, y]].copy()
+        value_column, value_label = y, y.split(".")[-1]
     else:
         # The reduction is asked of the one column rather than of the whole group: a
         # group holds text columns too, and averaging those is not a number at all.
@@ -297,7 +306,9 @@ def build_chart(df, spec):
         labels[x] = str(spec["x_label"])
     if spec.get("y_label"):
         labels[value_column] = str(spec["y_label"])
-    if spec["type"] == "pie":
+    if spec["type"] == "pie" and showing_values:
+        figure = px.pie(summarised, names=x, values=value_column, labels=labels)
+    elif spec["type"] == "pie":
         # A pie reads one column of values against labels and takes no measure of its own.
         figure = px.pie(summarised, names=x, values=value_column, labels=labels)
     elif spec["type"] == "line":
