@@ -1105,22 +1105,17 @@ def page_layout_from_controls(layout, rows, columns, vertical_count,
     safe_split_counts.extend([2] * (split_columns - len(safe_split_counts)))
 
     if layout == 'one':
-        rows, columns = 1, 1
-    elif layout == 'vertical':
-        rows, columns = vertical_count, 1
-    elif layout == 'horizontal':
-        rows, columns = 1, horizontal_count
-
-    return {
-        'graph-layout': layout,
-        'graph-rows': rows,
-        'graph-columns': columns,
-        'graph-page': 1,
-        'graph-vertical-count': vertical_count,
-        'graph-horizontal-count': horizontal_count,
-        'graph-split-columns': split_columns,
-        'graph-split-counts': safe_split_counts,
-    }
+        return {'graph-layout': layout}
+    if layout == 'vertical':
+        return {'graph-layout': layout, 'graph-rows': vertical_count,
+                'graph-columns': 1}
+    if layout == 'horizontal':
+        return {'graph-layout': layout, 'graph-columns': horizontal_count}
+    if layout == 'grid':
+        return {'graph-layout': layout, 'graph-rows': rows,
+                'graph-columns': columns}
+    return {'graph-layout': layout, 'graph-split-columns': split_columns,
+            'graph-split-counts': safe_split_counts}
 
 
 def page_key(tab):
@@ -2798,16 +2793,14 @@ def arrange_graphs(content, layout, rows, columns, page, split_columns=2,
     else:
         children.extend(shown)
     if add_slots:
-        # The creation slots follow the layout: a one-graph layout shows one
-        # large +, a 1 x 2 grid shows two + side by side. An empty new page
-        # fills every cell of its layout with a + so there is something to
-        # click straight away. Each copy gets its own id so Dash can tell
-        # which + was pressed; the page key is kept before the '|' separator.
+        # Empty layouts expose one + per visible cell. Once charts exist, only
+        # show available cells: a full vertical layout with all rows occupied
+        # gets no extra + until the user changes the layout or removes a chart.
         import copy
         template = add_slots[-1]
         raw_target = str((getattr(template, 'id', None) or {}).get('index', ''))
         slot_count = (1 if layout == 'one' else
-                      page_size if not graphs else max(1, page_size - len(shown)))
+                      page_size if not graphs else max(0, page_size - len(shown)))
         copies = []
         for index in range(slot_count):
             button = copy.deepcopy(template)
@@ -2820,6 +2813,8 @@ def arrange_graphs(content, layout, rows, columns, page, split_columns=2,
             if not graphs:
                 # An empty new page shows its slots even before edit mode.
                 style['display'] = 'block'
+            elif not slot_count:
+                style['display'] = 'none'
             if not graphs or (columns_n == 1 and slot_count == 1):
                 # A new page, or a single-column layout, gets a full-cell
                 # affordance instead of the small in-grid button.

@@ -623,6 +623,28 @@ def test_custom_page_saved_one_layout_is_not_overridden_by_stale_grid_controls(m
     assert len(slots) == 1
 
 
+def test_full_vertical_layout_hides_add_slot(monkeypatch):
+    import dash
+
+    monkeypatch.setattr(
+        dash, 'callback_context',
+        type('Ctx', (), {'triggered': [{'prop_id': 'dashboard-pages.data'}]})())
+    monkeypatch.setattr(TMonWidgets, 'xapiData', [
+        {'actor': {'name': 'Ada'}, 'object': {'id': 'one'}},
+    ])
+    spec = {'type': 'bar', 'x': 'actor.name',
+            'y': TMonWidget.COUNT_LABEL, 'aggregation': 'count'}
+    page = {'id': 'p1', 'name': 'Vertical page',
+            'charts': [dict(spec, position=index) for index in range(3)],
+            'filters': [], 'layout': {'graph-layout': 'vertical', 'graph-rows': 3}}
+
+    _, content = TMonWidget.update_output(
+        'page:p1', dashboard_pages=[page], edit_mode=True)
+
+    assert len([node for node in _walk(content) if isinstance(node, dcc.Graph)]) == 3
+    assert _slots(content) == []
+
+
 def test_layout_choice_uses_live_layout_during_editing(monkeypatch):
     import dash
 

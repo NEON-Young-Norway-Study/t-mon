@@ -182,12 +182,14 @@ def _clean_pages(value, layout=None):
         # a layout reflows charts without losing their order.
         for position, chart in enumerate(charts):
             chart["position"] = position
+        raw_layout = page.get("layout") if isinstance(page.get("layout"), dict) else {}
         cleaned = {
             "id": identifier,
             "name": name[:80],
             "charts": charts,
             "filters": _clean_filters(page.get("filters") or []),
-            "layout": dict(page.get("layout") or {}),
+            "layout": {key: value for key, value in raw_layout.items()
+                       if key in LAYOUT_KEYS},
         }
         if "icon" in page:
             cleaned["icon"] = str(page.get("icon") or "")[:512]
@@ -237,6 +239,15 @@ def parse_document(text):
     else:
         source_tabs = list(raw_tabs) if isinstance(raw_tabs, list) else []
     cleaned_tabs = _clean_pages(source_tabs)
+    if legacy_tabs and cleaned_tabs and not (legacy_charts or legacy_filters):
+        # Older dashboards stored their only arrangement at the document root.
+        # Migrate it once to the active custom tab when no root items were moved.
+        active_id = str(raw.get("active_tab") or "").removeprefix("page:")
+        active_page = next((page for page in cleaned_tabs
+                            if page.get("id") == active_id), cleaned_tabs[0])
+        if layout and not active_page.get("layout"):
+            active_page["layout"] = {
+                key: value for key, value in layout.items() if key in LAYOUT_KEYS}
     return {
         "version": FORMAT_VERSION,
         "active_tab": str(raw.get("active_tab") or ""),

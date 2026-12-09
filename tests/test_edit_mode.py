@@ -445,7 +445,8 @@ def test_layout_change_reflows_charts_only_on_the_active_tab(monkeypatch):
         '/simlet/17/session/1/dashboard/tt', {}, [])
 
     first, second = updated
-    assert first['layout']['graph-layout'] == 'horizontal'
+    assert first['layout'] == {
+        'graph-layout': 'horizontal', 'graph-columns': 2}
     assert [chart['position'] for chart in first['charts']] == [0, 1]
     assert second['layout']['graph-layout'] == 'grid'
     assert [chart.get('position') for chart in second['charts']] == [None]
@@ -693,8 +694,16 @@ def test_new_page_layout_uses_selected_orientation_and_counts():
     horizontal = TMonWidget.page_layout_from_controls(
         'horizontal', 2, 3, 4, 5, 2, [2, 2])
 
-    assert (vertical['graph-rows'], vertical['graph-columns']) == (4, 1)
-    assert (horizontal['graph-rows'], horizontal['graph-columns']) == (1, 5)
+    assert vertical == {'graph-layout': 'vertical', 'graph-rows': 4,
+                        'graph-columns': 1}
+    assert horizontal == {'graph-layout': 'horizontal', 'graph-columns': 5}
+    assert TMonWidget.page_layout_from_controls(
+        'grid', 2, 3, 4, 5, 2, [2, 2]) == {
+            'graph-layout': 'grid', 'graph-rows': 2, 'graph-columns': 3}
+    assert TMonWidget.page_layout_from_controls(
+        'split', 2, 3, 4, 5, 3, [1, 3, 2]) == {
+            'graph-layout': 'split', 'graph-split-columns': 3,
+            'graph-split-counts': [1, 3, 2]}
 
 
 def test_new_tab_is_saved_in_simlet_dashboard_document(monkeypatch, tmp_path):
@@ -714,8 +723,8 @@ def test_new_tab_is_saved_in_simlet_dashboard_document(monkeypatch, tmp_path):
 
     saved = load_dashboard('default', '17')
     assert saved['tabs'][0]['name'] == 'New tab'
-    assert saved['tabs'][0]['layout']['graph-layout'] == 'vertical'
-    assert saved['tabs'][0]['layout']['graph-columns'] == 1
+    assert saved['tabs'][0]['layout'] == {
+        'graph-layout': 'vertical', 'graph-rows': 4, 'graph-columns': 1}
     assert result[3] == I18n.t('dashboard.saved')
 
 
@@ -741,8 +750,7 @@ def test_new_tab_opens_form_but_only_submit_creates_page(monkeypatch):
     assert pages[0]['charts'] == []
     assert selected_tab == f"page:{pages[0]['id']}"
     assert pages[0]['layout']['graph-layout'] == 'one'
-    assert pages[0]['layout']['graph-rows'] == 1
-    assert pages[0]['layout']['graph-columns'] == 1
+    assert pages[0]['layout'] == {'graph-layout': 'one'}
 
 
 def test_confirming_a_tab_removal_deletes_that_page(monkeypatch):

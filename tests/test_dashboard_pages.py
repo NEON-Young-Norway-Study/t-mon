@@ -200,7 +200,8 @@ def test_new_config_schema_stores_visualisations_in_tabs_array():
     assert isinstance(parsed["tabs"], list)
     assert [tab["id"] for tab in parsed["tabs"]] == ["page-1"]
     assert parsed["tabs"][0]["charts"] == [{**generic_spec(), "position": 0}]
-    assert parsed["tabs"][0]["layout"]["graph-layout"] == "grid"
+    assert parsed["tabs"][0]["layout"] == {
+        "graph-layout": "grid", "graph-rows": 2, "graph-columns": 3}
     assert parsed["layout"] == {}
     assert parsed["global_filters"] == {
         "actor.name": ["Alice"], "object.id": ["game-1"]}
