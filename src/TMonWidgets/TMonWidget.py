@@ -3159,6 +3159,103 @@ def edit_floater_config_panel():
     )
 
 
+def _dashboard_history_options(identity):
+    """History choices for one dashboard identity, newest first."""
+    if not identity:
+        return []
+    simlet_id, session_id, dashboard_id = identity
+    revisions = list_dashboard_history(dashboard_id, simlet_id, session_id)
+    return [{'label': revision, 'value': revision} for revision in revisions]
+
+
+def _dashboard_path_from_locations(internal_path, outer_path):
+    """Prefer the outer SIMVA URL when the nested route is only internal."""
+    for path in (outer_path, internal_path):
+        if not path:
+            continue
+        try:
+            identity = dashboard_context(path)
+        except (TypeError, ValueError):
+            continue
+        if identity is not None:
+            return path, identity
+    return None, None
+
+
+@callback(
+    [
+        Output('dashboard-history-dropdown', 'options', allow_duplicate=True),
+        Output('dashboard-history-dropdown', 'value', allow_duplicate=True),
+    ],
+    [
+        Input('dashboard-history-refresh', 'n_clicks'),
+        Input('edit-floater-mode', 'data'),
+    ],
+    [
+        State('url-t-mon', 'pathname'),
+        State('url', 'pathname'),
+        State('dashboard-history-dropdown', 'value'),
+    ],
+    prevent_initial_call=True,
+)
+def update_dashboard_history(refresh_n, mode, internal_path, outer_path, selected):
+    """List revisions belonging to the dashboard currently open."""
+    triggered = (dash.callback_context.triggered or [{}])[0].get('prop_id', '')
+    if 'dashboard-history-refresh' not in triggered and mode != 'config':
+        raise PreventUpdate
+    _, identity = _dashboard_path_from_locations(internal_path, outer_path)
+    if identity is None:
+        return [], None
+    options = _dashboard_history_options(identity)
+    values = {option['value'] for option in options}
+    return options, (selected if selected in values else None)
+
+
+@callback(
+    [
+        Output('config-command', 'data', allow_duplicate=True),
+        Output('dashboard-history-status', 'children'),
+        Output('dashboard-history-dropdown', 'options', allow_duplicate=True),
+        Output('dashboard-history-dropdown', 'value', allow_duplicate=True),
+    ],
+    Input('dashboard-history-revert', 'n_clicks'),
+    [
+        State('dashboard-history-dropdown', 'value'),
+        State('url-t-mon', 'pathname'),
+        State('url', 'pathname'),
+    ],
+    prevent_initial_call=True,
+)
+def revert_dashboard_revision(revert_n, selected, internal_path, outer_path):
+    """Restore one revision and make the restored state visible immediately."""
+    if not int(revert_n or 0) > 0:
+        raise PreventUpdate
+    _, identity = _dashboard_path_from_locations(internal_path, outer_path)
+    if identity is None:
+        return (no_update, I18n.t('dashboard.history_error'), no_update,
+                no_update)
+    if not selected:
+        return (no_update, I18n.t('dashboard.history_select'), no_update,
+                no_update)
+    simlet_id, session_id, dashboard_id = identity
+    try:
+        parsed = revert_dashboard(dashboard_id, simlet_id, session_id, selected)
+    except (OSError, TypeError, ValueError) as error:
+        return (no_update,
+                f"{I18n.t('dashboard.history_error')}: {error}",
+                no_update, no_update)
+    command = {
+        'action': 'replace',
+        'config': parsed,
+        # A revert is already persisted by the storage layer. Applying it to
+        # the in-memory dashboard must not create a second revision.
+        'persist': False,
+        'nonce': uuid.uuid4().hex,
+    }
+    options = _dashboard_history_options(identity)
+    return command, I18n.t('dashboard.history_reverted'), options, None
+
+
 def edit_floater_layout():
     """The simva-front floating window: backdrop, centred card and × close.
 
@@ -3666,6 +3763,40 @@ def select_page_icon(clicks, mode, pages, tab):
                  if str(page_item.get('id')) == str(page.get('id')))['icon'] = icon
             return icon, updated
     return icon, no_update
+
+
+@callback(
+    Output('dashboard-save-status', 'children', allow_duplicate=True),
+    Input('page-icon-input', 'data'),
+    [
+        State('edit-floater-mode', 'data'),
+        State('dashboard-pages', 'data'),
+        State('t-mon-tabs', 'value'),
+        State('url', 'pathname'),
+    ],
+    prevent_initial_call=True,
+)
+def persist_page_icon(icon, mode, pages, tab, pathname):
+    """Persist an icon-only edit of an existing page."""
+    if mode != 'edit-page':
+        raise PreventUpdate
+    page = page_by_key(pages, tab) if isinstance(tab, str) else None
+    if page is None:
+        raise PreventUpdate
+    try:
+        identity = dashboard_context(pathname)
+        if identity is None:
+            raise PreventUpdate
+        simlet_id, session_id, dashboard_id = identity
+        document = (load_dashboard(dashboard_id, simlet_id, session_id)
+                    or build_document())
+        document['tabs'] = [dict(item) for item in (pages or [])
+                            if isinstance(item, dict)]
+        document['active_tab'] = tab
+        save_dashboard(dashboard_id, document, simlet_id, session_id)
+    except (OSError, TypeError, ValueError) as error:
+        return f"{I18n.t('dashboard.save_error')}: {error}"
+    return I18n.t('dashboard.saved')
 
 
 @callback(

@@ -419,12 +419,15 @@ def _snapshot(target):
     parse_document(text)
     history = _history_dir(target)
     history.mkdir(parents=True, exist_ok=True)
+    # Make room before adding the new revision. This keeps the on-disk history
+    # bounded even if the process stops immediately after this operation.
+    revisions = _revision_files(target)
+    while len(revisions) >= limit:
+        stale = revisions.pop(0)
+        stale.unlink(missing_ok=True)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     revision = history / f"{timestamp}-{uuid.uuid4().hex[:8]}.json"
     _atomic_write(revision, text)
-    revisions = _revision_files(target)
-    for stale in revisions[:-limit]:
-        stale.unlink(missing_ok=True)
     return revision
 
 
