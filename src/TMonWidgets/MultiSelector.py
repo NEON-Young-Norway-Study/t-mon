@@ -82,7 +82,12 @@ def normalise_filter(spec, df=None):
         normalised["hidden"] = bool(spec.get("hidden"))
     if "target_tab" in spec:
         target_tab = spec.get("target_tab")
-        normalised["target_tab"] = str(target_tab).strip()[:160] if target_tab else ""
+        if isinstance(target_tab, (list, tuple, set)):
+            normalised["target_tab"] = list(dict.fromkeys(
+                str(value).strip().removeprefix("page:")[:160]
+                for value in target_tab if value and str(value).strip()))[:MAX_PAGE_FILTERS]
+        else:
+            normalised["target_tab"] = str(target_tab).strip()[:160] if target_tab else ""
     return normalised
 
 

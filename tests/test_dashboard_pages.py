@@ -131,6 +131,13 @@ def test_invalid_filter_is_dropped():
     assert decode_filters("not-a-filter") == []
 
 
+def test_filter_target_tabs_normalise_and_round_trip_multiple_tabs():
+    spec = normalise_filter({
+        "column": "actor.name", "target_tab": ["page:first", "second", "first"]})
+    assert spec["target_tab"] == ["first", "second"]
+    assert decode_filters(encode_filters([spec])) == [spec]
+
+
 # --- configuration documents ---------------------------------------------
 
 
@@ -287,19 +294,19 @@ def test_custom_tabs_are_built_from_named_pages():
     assert any("My page" in str(tab.label) for tab in tabs)
 
 
-def test_filter_is_available_on_its_assigned_tab_only():
+def test_filter_is_available_on_every_assigned_tab():
     pages = [
         {"id": "one", "name": "One", "charts": [], "filters": [
             normalise_filter({"column": "actor.name", "mode": "single",
-                              "values": ["a"], "target_tab": "two"}),
+                              "values": ["a"], "target_tab": ["two", "one"]}),
         ]},
         {"id": "two", "name": "Two", "charts": [], "filters": []},
     ]
-    assert TMonWidget.filters_for_tab("page:one", pages, []) == []
-    entries = TMonWidget.filters_for_tab("page:two", pages, [])
-    assert len(entries) == 1
-    assert entries[0][0] == "page:one"
-    assert entries[0][2]["target_tab"] == "two"
+    entries_one = TMonWidget.filters_for_tab("page:one", pages, [])
+    entries_two = TMonWidget.filters_for_tab("page:two", pages, [])
+    assert len(entries_one) == len(entries_two) == 1
+    assert entries_one[0][0] == entries_two[0][0] == "page:one"
+    assert entries_one[0][2]["target_tab"] == ["two", "one"]
 
 
 def test_orphan_filter_target_is_not_reassigned():

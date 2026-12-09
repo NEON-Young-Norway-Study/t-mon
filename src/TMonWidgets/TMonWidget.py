@@ -1187,18 +1187,23 @@ def filters_for_tab(tab, pages, filters):
         for index, spec in enumerate(page.get('filters') or []):
             if not isinstance(spec, dict):
                 continue
-            target = spec.get('target_tab')
-            if not target:
-                target = str(page.get('id'))
-            target = str(target).removeprefix(PAGE_TAB_PREFIX)
-            if target == target_id and target in available:
+            targets = spec.get('target_tab')
+            if not targets:
+                targets = [str(page.get('id'))]
+            elif isinstance(targets, str):
+                targets = [targets]
+            targets = {str(value).removeprefix(PAGE_TAB_PREFIX) for value in targets}
+            if target_id in targets and target_id in available:
                 owned.append((owner, index, spec))
     # Filters restored from a shared URL may carry an explicit target ID.
     for index, spec in enumerate(filters if isinstance(filters, list) else []):
         if not isinstance(spec, dict):
             continue
-        target = spec.get('target_tab')
-        if target and str(target).removeprefix(PAGE_TAB_PREFIX) == target_id:
+        targets = spec.get('target_tab')
+        if isinstance(targets, str):
+            targets = [targets] if targets else []
+        if targets and target_id in {
+                str(value).removeprefix(PAGE_TAB_PREFIX) for value in targets}:
             owned.append(('shared', index, spec))
     return owned
 
@@ -1279,8 +1284,12 @@ def render_filter_controls(filters, target, df, edit_mode=True,
         if normalised is None:
             continue
         assigned = normalised.get('target_tab')
-        if assigned and str(assigned).removeprefix(PAGE_TAB_PREFIX) != target_id:
-            continue
+        if assigned:
+            assigned_tabs = ([assigned] if isinstance(assigned, str) else assigned)
+            assigned_ids = {str(value).removeprefix(PAGE_TAB_PREFIX)
+                            for value in assigned_tabs}
+            if target_id not in assigned_ids:
+                continue
         label = normalised.get('name') or normalised['column']
         row = [html.Span(f"{label}: ", style={'marginRight': '6px'})]
         if not normalised.get('hidden'):
@@ -1950,9 +1959,12 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                 'mode': 'multi' if kind == 'filter-multi' else 'single',
                 'name': item_filter_name,
                 'hidden': bool(item_filter_hidden and 'hidden' in item_filter_hidden),
-                'target_tab': (str(item_filter_target_tab).removeprefix(PAGE_TAB_PREFIX)
+                'target_tab': ([str(value).removeprefix(PAGE_TAB_PREFIX)
+                                for value in item_filter_target_tab]
+                               if isinstance(item_filter_target_tab, list)
+                               else [str(item_filter_target_tab).removeprefix(PAGE_TAB_PREFIX)]
                                if item_filter_target_tab else
-                               str(target or '').removeprefix(PAGE_TAB_PREFIX)),
+                               [str(target or '').removeprefix(PAGE_TAB_PREFIX)]),
                 'values': (filter_values if item_filter_hidden
                            and 'hidden' in item_filter_hidden else []),
             })
@@ -2930,7 +2942,8 @@ def edit_floater_create_panel():
                     ]),
                     html.Div([
                         html.Span(I18n.t('filter.target_tab'), style={'marginRight': '6px'}),
-                        dcc.Dropdown(id='item-filter-target-tab', options=[], clearable=False),
+                        dcc.Dropdown(id='item-filter-target-tab', options=[],
+                                     multi=True, clearable=False),
                     ], style={'marginBottom': '6px'}),
                     html.Div(id='item-filter-hidden-div', children=[
                         dcc.Checklist(
@@ -3542,6 +3555,19 @@ def render_edit_floater_panels(mode, tab=None, pages=None, layout='one',
     styles = tuple(_MODAL_VISIBLE if active == panel else _MODAL_HIDDEN
                    for panel in ('create', 'pages', 'config'))
     page = page_by_key(pages, tab) if isinstance(tab, str) else None
+    try:
+        triggered = dash.callback_context.triggered or []
+    except dash.exceptions.MissingCallbackContextException:
+        triggered = []
+    layout_control_changed = any(
+        entry.get('prop_id') == 'graph-layout.value' for entry in triggered)
+    # Shared controls can still contain the last edited page's selection while
+    # switching context. When opening Edit page, paint the saved tab layout;
+    # honor the control itself only for a live layout change preview.
+    page_layout = (page.get('layout') or {}) if page is not None else {}
+    if mode == 'edit-page' and page is not None and not layout_control_changed:
+        layout = page_layout.get('graph-layout', 'one')
+        split_columns = page_layout.get('graph-split-columns', 2)
     is_new_page = mode in ('new-page', 'pages') and (mode == 'new-page' or page is None)
     title = I18n.t('page.new' if is_new_page else 'page.edit')
     layout_title = I18n.t('page.layout.choose' if is_new_page else 'page.layout.edit')
@@ -3878,9 +3904,9 @@ def prefill_item_modal(edit_index, floater_kind, target, charts, filters, pages,
         kind = floater_kind or 'bar'
         if kind in ('filter-multi', 'filter-single'):
             target_id = str(target or '').removeprefix(PAGE_TAB_PREFIX)
-            default_value = (target_id if any(
-                option.get('value') == target_id for option in (tab_options or []))
-                else (tab_options[0]['value'] if tab_options else ''))
+            available = {option.get('value') for option in (tab_options or [])}
+            default_value = [target_id] if target_id in available else (
+                [tab_options[0]['value']] if tab_options else [])
             return (kind, None, no_update, '', '', '', None, no_update,
                     '', [], default_value, [])
         return (kind, None, no_update, '', '', '', None, no_update,
@@ -3926,12 +3952,17 @@ def prefill_item_modal(edit_index, floater_kind, target, charts, filters, pages,
         values = spec.get('values') or []
         kind = 'filter-single' if mode == 'single' else 'filter-multi'
         selected_value = (values[0] if values else None) if mode == 'single' else values
+        selected_targets = spec.get('target_tab')
+        if isinstance(selected_targets, str):
+            selected_targets = [selected_targets] if selected_targets else []
+        if not selected_targets:
+            selected_targets = [str(owner_key or target or '').removeprefix(PAGE_TAB_PREFIX)]
         return (kind,
                 spec.get('column') if isinstance(spec, dict) else None,
                 no_update, '', '', '', None, no_update,
                 spec.get('name') or '',
                 ['hidden'] if spec.get('hidden') else [],
-                spec.get('target_tab') or str(owner_key or target or '').removeprefix(PAGE_TAB_PREFIX),
+                selected_targets,
                 selected_value)
     if not (0 <= index < len(target_charts)):
         raise PreventUpdate
@@ -4015,16 +4046,6 @@ def update_item_modal_fields(kind, lrs_version=None, panel_style=None, pages=Non
         if isinstance(page, dict) and page.get('id')
         and str(page.get('id')) not in ('home_tab', DefaultDashboard.XAPI_TAB_ID)
     ]
-    if DASHBOARD_DEFINITION:
-        known_targets = {option['value'] for option in tab_options}
-        tab_options.extend(
-            {'label': tab_def.get('title') or tab_def.get('id'),
-             'value': str(tab_def.get('id'))}
-            for tab_def in DASHBOARD_DEFINITION.get('tabs', [])
-            if isinstance(tab_def, dict) and tab_def.get('id')
-            and tab_def.get('id') not in known_targets
-            and tab_def.get('id') != DefaultDashboard.XAPI_TAB_ID
-        )
     selected_values = filter_options(df, column) if column else []
     y_options = ([{'label': COUNT_LABEL, 'value': COUNT_LABEL}] + [
         {'label': column, 'value': column} for column in numeric_columns(df)])
@@ -4230,13 +4251,26 @@ def apply_config_layout(command, tab=None, pages=None):
     # restored from the selected page. A page with no layout starts from the
     # standard defaults rather than inheriting the previous tab's settings or
     # a dashboard-level legacy layout.
+    layout_name = layout.get('graph-layout', 'one')
+    rows = layout.get('graph-rows', 1 if layout_name == 'one' else 3)
+    columns = layout.get('graph-columns', 1 if layout_name in ('one', 'vertical') else 2)
+    vertical_count = layout.get(
+        'graph-vertical-count', rows if layout_name == 'vertical' else 3)
+    horizontal_count = layout.get(
+        'graph-horizontal-count', columns if layout_name == 'horizontal' else 2)
+    split_columns = layout.get('graph-split-columns', 2)
+    split_counts_value = layout.get('graph-split-counts', [2, 2])
     restored = page_layout_from_controls(
-        layout.get('graph-layout', 'one'), layout.get('graph-rows', 3),
-        layout.get('graph-columns', 2),
-        layout.get('graph-vertical-count', 3),
-        layout.get('graph-horizontal-count', 2),
-        layout.get('graph-split-columns', 2),
-        layout.get('graph-split-counts', [2, 2]))
+        layout_name, rows, columns, vertical_count, horizontal_count,
+        split_columns, split_counts_value)
+    # The persisted layout stores only fields used by its selected mode; supply
+    # defaults to the hidden editor controls for every inactive mode.
+    restored.setdefault('graph-rows', rows)
+    restored.setdefault('graph-columns', columns)
+    restored.setdefault('graph-vertical-count', vertical_count)
+    restored.setdefault('graph-horizontal-count', horizontal_count)
+    restored.setdefault('graph-split-columns', split_columns)
+    restored.setdefault('graph-split-counts', split_counts_value)
     try:
         restored['graph-page'] = max(1, int(layout.get('graph-page', 1) or 1))
     except (TypeError, ValueError):

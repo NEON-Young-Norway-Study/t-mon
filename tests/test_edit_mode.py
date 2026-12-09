@@ -423,6 +423,20 @@ def test_page_name_is_prefilled_only_on_editor_context_changes():
     assert TMonWidget.prefill_page_name('create', 'page:p1', pages) is no_update
 
 
+def test_apply_layout_restores_sparse_vertical_config(monkeypatch):
+    _ctx(monkeypatch, 'config-command.data')
+    result = TMonWidget.apply_config_layout(
+        {'config': {'active_tab': 'page:p1', 'tabs': [
+            {'id': 'p1', 'name': 'Vertical', 'charts': [], 'filters': [],
+             'layout': {'graph-layout': 'vertical', 'graph-rows': 3,
+                        'graph-columns': 1}},
+        ]}}, None, [])
+
+    assert result[0:4] == ('vertical', 3, 1, 1)
+    assert result[4:7] == (3, 2, 2)
+    assert result[7] == [2, 2]
+
+
 def test_layout_change_reflows_charts_only_on_the_active_tab(monkeypatch):
     saved = {}
     monkeypatch.setattr(TMonWidget, 'dashboard_context',
@@ -454,6 +468,21 @@ def test_layout_change_reflows_charts_only_on_the_active_tab(monkeypatch):
     assert status == I18n.t('dashboard.saved')
 
 
+def test_edit_page_layout_selection_comes_from_that_page(monkeypatch):
+    _ctx(monkeypatch, 'edit-floater-mode.data')
+    page = {'id': 'p1', 'name': 'Vertical page', 'charts': [], 'filters': [],
+            'layout': {'graph-layout': 'vertical', 'graph-rows': 3,
+                       'graph-columns': 1}}
+
+    controls = TMonWidget.render_edit_floater_panels(
+        'edit-page', 'page:p1', [page], layout='one')
+
+    assert controls[10][0]['border'].endswith('#ccc')
+    assert controls[10][1]['border'].endswith('#078493')
+    assert controls[11] == {'display': 'block'}
+    assert controls[12] == {'display': 'none'}
+
+
 def test_layout_controls_are_specific_to_selected_layout():
     controls = TMonWidget.render_edit_floater_panels(
         'new-page', layout='grid', split_columns=3)
@@ -465,6 +494,24 @@ def test_layout_controls_are_specific_to_selected_layout():
     assert controls[12] == {'display': 'none'}
     assert controls[13] == {'display': 'block'}
     assert controls[14] == {'display': 'none'}
+
+
+def test_filter_target_picker_is_multi_select_and_uses_available_tabs(monkeypatch):
+    monkeypatch.setattr(TMonWidgets, 'xapiData', [
+        {'actor': {'name': 'Ada'}, 'object': {'id': 'activity'}},
+    ])
+    picker = next(node for node in _walk(TMonWidget.TMonBody)
+                  if getattr(node, 'id', None) == 'item-filter-target-tab')
+    assert picker.multi is True
+
+    monkeypatch_result = TMonWidget.update_item_modal_fields(
+        'filter-multi', 1, {'display': 'block'}, [
+            {'id': 'first', 'name': 'First'}, {'id': 'second', 'name': 'Second'},
+        ], 'actor.name', [])
+    options = monkeypatch_result[19]
+    values = {option['value'] for option in options}
+    assert values == {'first', 'second'}
+    assert TMonWidget.DefaultDashboard.XAPI_TAB_ID not in values
 
 
 def test_each_section_panel_holds_its_controls():
@@ -660,10 +707,10 @@ def test_filter_prefill_restores_metadata_and_default_target():
         tab_options=options)
     assert edited[0] == 'filter-single'
     assert edited[1] == 'actor.name'
-    assert edited[8:] == ('Player', ['hidden'], 'p2', 'a')
+    assert edited[8:] == ('Player', ['hidden'], ['p2'], 'a')
     fresh = TMonWidget.prefill_item_modal(
         None, 'filter-multi', 'page:p2', [], [], pages, tab_options=options)
-    assert fresh[10] == 'p2'
+    assert fresh[10] == ['p2']
 
 
 def test_chart_preview_uses_current_form_fields(monkeypatch):
