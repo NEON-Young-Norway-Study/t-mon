@@ -85,7 +85,7 @@ def test_config_documents_keep_labels_on_the_active_tab():
     page = {"id": "page-1", "name": "Page", "charts": [], "filters": []}
     document = build_document(charts=[spec], pages=[page], active_tab="page:page-1")
     parsed = parse_document(serialize(document))
-    assert parsed['tabs'][0]['charts'] == [spec]
+    assert parsed['tabs'][0]['charts'] == [{**spec, 'position': 0}]
 
 
 # --- layout exposes edit-mode controls ------------------------------------
@@ -423,6 +423,36 @@ def test_page_name_is_prefilled_only_on_editor_context_changes():
     assert TMonWidget.prefill_page_name('create', 'page:p1', pages) is no_update
 
 
+def test_layout_change_reflows_charts_only_on_the_active_tab(monkeypatch):
+    saved = {}
+    monkeypatch.setattr(TMonWidget, 'dashboard_context',
+                        lambda pathname: ('17', '1', 'tt'))
+    monkeypatch.setattr(TMonWidget, 'load_dashboard',
+                        lambda *args: {'tabs': [], 'active_tab': ''})
+    monkeypatch.setattr(TMonWidget, 'save_dashboard',
+                        lambda dashboard, document, simlet, session:
+                        saved.update(document=document))
+    pages = [
+        {'id': 'p1', 'name': 'First', 'charts': [
+            _spec(title='A'), _spec(title='B')], 'filters': [],
+         'layout': {'graph-layout': 'one'}},
+        {'id': 'p2', 'name': 'Second', 'charts': [_spec(title='C')],
+         'filters': [], 'layout': {'graph-layout': 'grid'}},
+    ]
+
+    updated, status = TMonWidget.persist_page_layout(
+        'horizontal', 3, 2, 3, 2, 2, [2, 2], 'page:p1', pages, [2, 2],
+        '/simlet/17/session/1/dashboard/tt', {}, [])
+
+    first, second = updated
+    assert first['layout']['graph-layout'] == 'horizontal'
+    assert [chart['position'] for chart in first['charts']] == [0, 1]
+    assert second['layout']['graph-layout'] == 'grid'
+    assert [chart.get('position') for chart in second['charts']] == [None]
+    assert saved['document']['tabs'][0]['charts'][1]['position'] == 1
+    assert status == I18n.t('dashboard.saved')
+
+
 def test_layout_controls_are_specific_to_selected_layout():
     controls = TMonWidget.render_edit_floater_panels(
         'new-page', layout='grid', split_columns=3)
@@ -745,6 +775,7 @@ def test_new_chart_is_inserted_at_clicked_layout_slot(monkeypatch):
     charts = result[0][0]['charts']
     assert [chart.get('title') for chart in charts] == [
         'First', 'Inserted', 'Second']
+    assert [chart.get('position') for chart in charts] == [0, 1, 2]
 
 
 def test_editing_a_graph_replaces_the_spec_with_its_labels(monkeypatch):
@@ -763,6 +794,7 @@ def test_editing_a_graph_replaces_the_spec_with_its_labels(monkeypatch):
     assert charts[0]['title'] == 'Edited title'
     assert charts[0]['x_label'] == 'Player'
     assert charts[0]['y_label'] == 'Count'
+    assert charts[0]['position'] == 0
 
 
 # --- translations ----------------------------------------------------------

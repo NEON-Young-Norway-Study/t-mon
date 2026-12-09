@@ -1151,6 +1151,28 @@ def items_for_key(key, pages, charts, filters):
     return as_list(charts), as_list(filters)
 
 
+def reflow_chart_positions(charts):
+    """Persist each chart's zero-based slot in its owning page's current order."""
+    return [normalise_spec(dict(chart, position=index))
+            for index, chart in enumerate(charts or []) if isinstance(chart, dict)]
+
+
+def ordered_charts(charts):
+    """Render charts by their saved position, keeping list order as a stable tie-break."""
+    indexed = [(index, chart) for index, chart in enumerate(charts or [])
+               if isinstance(chart, dict)]
+
+    def order(entry):
+        index, chart = entry
+        try:
+            position = max(0, int(chart.get('position', index)))
+        except (TypeError, ValueError):
+            position = index
+        return position, index
+
+    return [chart for _, chart in sorted(indexed, key=order)]
+
+
 def filters_for_tab(tab, pages, filters):
     """Collect user filters assigned to a tab, retaining their owning store key."""
     target_id = str(tab or '').removeprefix(PAGE_TAB_PREFIX)
@@ -1350,7 +1372,8 @@ def render_page_items(df, charts, filters, target, edit_mode=True,
     not here.
     """
     items = []
-    for index, spec in enumerate(charts or []):
+    ordered = ordered_charts(charts)
+    for index, spec in enumerate(ordered):
         items.append(render_item(spec, index, target, df, edit_mode=edit_mode))
     items.append(render_add_slot(target, edit_mode))
     return items
@@ -1742,7 +1765,6 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
     has_data = False
     dashboard_changed = False
     selected_tab = no_update
-
     if config_command_triggered and (config_command or {}).get('config'):
         config = config_command['config']
         config_tabs = config.get('tabs') or []
@@ -1831,6 +1853,7 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
             page['layout'] = page_layout_from_controls(
                 graph_layout, graph_rows, graph_columns, vertical_count,
                 horizontal_count, split_columns, split_counts or split_counts_data)
+            page['charts'] = reflow_chart_positions(page.get('charts') or [])
             status = I18n.t('visual.added')
             dashboard_changed = True
     elif 'page-delete' in triggered_prop_id and page_delete_n and max(page_delete_n) > 0:
@@ -1847,7 +1870,8 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
         if len(parts) == 2 and parts[0] == 'chart':
             index = int(parts[1])
             if 0 <= index < len(target_charts):
-                target_charts = target_charts[:index] + target_charts[index + 1:]
+                target_charts = reflow_chart_positions(
+                    target_charts[:index] + target_charts[index + 1:])
                 status = I18n.t('visual.added')
                 dashboard_changed = True
         elif len(parts) >= 3 and parts[-2] == 'filter':
@@ -1989,6 +2013,8 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                         index = -1
                     if 0 <= index < len(current):
                         current[index] = spec
+                        if not is_filter:
+                            current = reflow_chart_positions(current)
                         status = I18n.t('visual.added')
                         dashboard_changed = True
                     else:
@@ -2019,7 +2045,9 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
                             position = None
                     insert_at = (min(max(position, 0), len(current))
                                  if position is not None else len(current))
-                    target_charts = current[:insert_at] + [spec] + current[insert_at:]
+                    spec['position'] = insert_at
+                    target_charts = reflow_chart_positions(
+                        current[:insert_at] + [spec] + current[insert_at:])
                     status = I18n.t('visual.added')
                     dashboard_changed = True
 
@@ -2117,14 +2145,6 @@ def filterObjectIdDependingTab(df, value, tab):
     Input("activity-filter-hidden", "data"),
     # The charts to draw, so adding or removing one shows it without another round trip.
     Input("created-charts", "data"),
-    # The dashboard is hidden until a selection is analysed. Until then it must not
-    # write a relative query string into the URL: that would resolve against the
-    # current path and overwrite the simlet id of a `/simlet/<id>` tile link.
-    State('output-t-mon', 'style'),
-    State('current-simlet', 'children'),
-    State('current-test', 'children'),
-    State('url', 'pathname'),
-    State('url-t-mon', 'pathname'),
     Input('graph-layout', 'value'),
     Input('graph-vertical-count', 'value'),
     Input('graph-horizontal-count', 'value'),
@@ -2150,13 +2170,12 @@ def filterObjectIdDependingTab(df, value, tab):
     prevent_initial_call='initial_duplicate',
 )
 def update_output(tab, lrs_data_version=None, hidden_activities=None, created_charts=None,
-                  panel_style=None, simlet_name=None, session_name=None,
-                  app_path=None, graph_layout='one', vertical_count=3,
-                  horizontal_count=2, graph_rows=3, graph_columns=2,
-                  graph_page=1, split_columns=2, split_counts=None,
-                  page_filters=None, dashboard_pages=None,
-                  definition_filter_values=None,
-                  edit_mode=False, default_overrides=None, current_pathname=None,
+                  graph_layout='one', vertical_count=3, horizontal_count=2,
+                  graph_rows=3, graph_columns=2, graph_page=1, split_columns=2,
+                  split_counts=None, page_filters=None, dashboard_pages=None,
+                  definition_filter_values=None, edit_mode=False,
+                  default_overrides=None, panel_style=None, simlet_name=None,
+                  session_name=None, app_path=None, current_pathname=None,
                   current_hidden_activities=None, current_search=None):
     ctx = dash.callback_context
     triggered=ctx.triggered
@@ -2182,7 +2201,8 @@ def update_output(tab, lrs_data_version=None, hidden_activities=None, created_ch
             return no_update
         return url_output(panel_style, query, current_search)
     # Normalize the JSON data to a pandas DataFrame
-    if ('t-mon-tabs' in triggered_prop_id or 'lrs-data-version' in triggered_prop_id
+    if ('t-mon-tabs' in triggered_prop_id or 'dashboard-pages' in triggered_prop_id
+            or 'lrs-data-version' in triggered_prop_id
             or 'activity-filter-hidden' in triggered_prop_id or 'created-charts' in triggered_prop_id
             or 'page-filters' in triggered_prop_id or 'dashboard-pages' in triggered_prop_id
             or 'definition-filters' in triggered_prop_id or 'edit-mode' in triggered_prop_id
@@ -4107,6 +4127,63 @@ def update_default_graph_overrides(add_n, command, edit_index, overrides,
     updated = dict(overrides or {})
     updated[key] = spec
     return updated
+
+
+@callback(
+    [
+        Output('dashboard-pages', 'data', allow_duplicate=True),
+        Output('dashboard-save-status', 'children', allow_duplicate=True),
+    ],
+    Input('graph-layout', 'value'),
+    Input('graph-rows', 'value'),
+    Input('graph-columns', 'value'),
+    Input('graph-vertical-count', 'value'),
+    Input('graph-horizontal-count', 'value'),
+    Input('graph-split-columns', 'value'),
+    Input({'type': 'graph-split-count', 'index': dash.dependencies.ALL}, 'value'),
+    [
+        State('t-mon-tabs', 'value'),
+        State('dashboard-pages', 'data'),
+        State('graph-split-counts-data', 'data'),
+        State('url', 'pathname'),
+        State('default-graph-overrides', 'data'),
+        State('activity-filter-hidden', 'data'),
+    ],
+    prevent_initial_call=True,
+)
+def persist_page_layout(layout, rows, columns, vertical_count,
+                        horizontal_count, split_columns, split_counts,
+                        tab, pages, split_counts_data, pathname,
+                        default_overrides, hidden):
+    """Persist layout changes only on the selected custom tab and reindex its charts."""
+    page = page_by_key(pages, tab) if isinstance(tab, str) else None
+    if page is None or layout not in {value for value, _ in GRAPH_LAYOUT_OPTIONS}:
+        raise PreventUpdate
+
+    updated_pages = [dict(item) for item in (pages or []) if isinstance(item, dict)]
+    updated_page = page_by_key(updated_pages, tab)
+    updated_page['layout'] = page_layout_from_controls(
+        layout, rows, columns, vertical_count, horizontal_count, split_columns,
+        split_counts or split_counts_data)
+    updated_page['charts'] = reflow_chart_positions(updated_page.get('charts') or [])
+
+    try:
+        identity = dashboard_context(pathname)
+        if identity is None:
+            raise ValueError('Dashboard URL does not identify a SIMVA dashboard.')
+        simlet_id, session_id, dashboard_id = identity
+        document = load_dashboard(dashboard_id, simlet_id, session_id) or build_document()
+        document['tabs'] = updated_pages
+        document['active_tab'] = tab
+        document['default_graph_overrides'] = default_overrides or document.get(
+            'default_graph_overrides', {})
+        document['hidden_activities'] = list(hidden or document.get(
+            'hidden_activities', []))
+        save_dashboard(dashboard_id, document, simlet_id, session_id)
+        status = I18n.t('dashboard.saved')
+    except (OSError, TypeError, ValueError) as error:
+        status = f"{I18n.t('dashboard.save_error')}: {error}"
+    return updated_pages, status
 
 
 @callback(

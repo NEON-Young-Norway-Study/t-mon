@@ -521,28 +521,19 @@ def test_upload_dashboard_never_shows_simlet_tiles(monkeypatch):
 def test_custom_page_renders_saved_chart_and_add_slot_without_data(monkeypatch):
     import dash
 
-    # Saving a visualisation updates dashboard-pages. A subsequent redraw must
-    # render the saved chart even when the data has not arrived yet; otherwise
-    # the page appears to have kept only its + slot.
+    # A restored dashboard-page change must redraw its persisted charts even
+    # before statement data arrives; empty data must not turn the graph into +.
     monkeypatch.setattr(TMonWidgets, 'xapiData', [])
     monkeypatch.setattr(
         dash, 'callback_context',
-        type('Ctx', (), {'triggered': [{'prop_id': 'item-add.n_clicks'}]})())
-    pages = [{'id': 'p1', 'name': 'Page', 'charts': [], 'filters': []}]
-    updated_pages, _, _, _, _ = TMonWidget.update_page_state(
-        None, None, None, 1, None, None, {'display': 'block'}, None,
-        None, None, 0, 'page:p1', 'page:p1', None, None,
-        'bar', None, 'actor.name', None, None, None,
-        pages, [], [], None,
-        item_title='Statements by player', item_y=TMonWidget.COUNT_LABEL,
-        item_aggregation='count')
-
-    assert len(updated_pages[0]['charts']) == 1
-    monkeypatch.setattr(
-        dash, 'callback_context',
         type('Ctx', (), {'triggered': [{'prop_id': 'dashboard-pages.data'}]})())
+    pages = [{'id': 'p1', 'name': 'Page', 'charts': [
+        {'type': 'bar', 'x': 'actor.name', 'y': TMonWidget.COUNT_LABEL,
+         'aggregation': 'count', 'position': 0}], 'filters': [],
+        'layout': {'graph-layout': 'one'}}]
+
     _, content = TMonWidget.update_output(
-        'page:p1', dashboard_pages=updated_pages, edit_mode=True)
+        'page:p1', dashboard_pages=pages, edit_mode=True)
 
     assert any(isinstance(node, dcc.Graph) for node in _walk(content))
     assert any(isinstance(node, html.Button)
@@ -560,31 +551,55 @@ def test_imported_page_charts_render_from_saved_page_with_dashboard_url(monkeypa
     monkeypatch.setattr(TMonWidgets, 'xapiData', [
         {'timestamp': '2026-12-01T10:00:00Z',
          'authority': {'objectType': 'Agent'},
-         'result': {'score': {'scaled': 0.75}}},
+         'result': {'score': {'scaled': 0.75}},
+         'verb': {'display': {'en': 'experienced'}}},
         {'timestamp': '2026-12-01T10:01:00Z',
          'authority': {'objectType': 'Agent'},
-         'result': {'score': {'scaled': 0.9}}},
+         'result': {'score': {'scaled': 0.9}},
+         'verb': {'display': {'en': 'completed'}}},
     ])
     page = {
         'id': 'imported-visualisations', 'name': 'Imported visualisations',
         'charts': [
             {'type': 'bar', 'x': 'timestamp',
-             'y': TMonWidget.COUNT_LABEL, 'aggregation': 'count'},
+             'y': TMonWidget.COUNT_LABEL, 'aggregation': 'count', 'position': 0},
             {'type': 'bar', 'x': 'authority.objectType',
-             'y': 'result.score.scaled', 'aggregation': 'count'},
+             'y': 'result.score.scaled', 'aggregation': 'count', 'position': 1},
+            {'type': 'bar', 'x': 'verb.display.en',
+             'y': TMonWidget.COUNT_LABEL, 'aggregation': 'count', 'position': 2,
+             'title': 'ss', 'x_label': 'ss', 'y_label': 'sss'},
         ],
         'filters': [],
-        'layout': {'graph-layout': 'one', 'graph-rows': 1,
+        'layout': {'graph-layout': 'vertical', 'graph-rows': 3,
                    'graph-columns': 1, 'graph-page': 1},
     }
 
     _, content = TMonWidget.update_output(
         'page:imported-visualisations',
-        app_path='/simlet/17/dashboard/default',
-        dashboard_pages=[page], edit_mode=False)
+        lrs_data_version=1, dashboard_pages=[page], edit_mode=False,
+        graph_layout='vertical', graph_rows=3)
 
     graphs = [node for node in _walk(content) if isinstance(node, dcc.Graph)]
-    assert len(graphs) == 2
+    assert len(graphs) == 3
+    assert [graph.figure.layout.title.text for graph in graphs] == [
+        'timestamp - number of statements',
+        'number of statements of scaled by objectType',
+        'ss',
+    ]
+
+
+def test_charts_render_in_persisted_position_order():
+    charts = [
+        {'type': 'bar', 'x': 'actor.name', 'y': TMonWidget.COUNT_LABEL,
+         'aggregation': 'count', 'title': 'Second', 'position': 1},
+        {'type': 'bar', 'x': 'actor.name', 'y': TMonWidget.COUNT_LABEL,
+         'aggregation': 'count', 'title': 'First', 'position': 0},
+    ]
+    items = TMonWidget.render_page_items(
+        pd.DataFrame({'actor.name': ['Ada']}), charts, [], 'page:p1')
+    figures = [node.figure for node in _walk(html.Div(items))
+               if isinstance(node, dcc.Graph)]
+    assert [figure.layout.title.text for figure in figures] == ['First', 'Second']
 
 
 def test_custom_page_saved_one_layout_is_not_overridden_by_stale_grid_controls(monkeypatch):

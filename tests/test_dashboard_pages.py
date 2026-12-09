@@ -151,7 +151,11 @@ def test_config_round_trip_preserves_pages_charts_filters_and_layout(monkeypatch
     )
     text = serialize(document)
     parsed = parse_document(text)
-    assert parsed == document
+    expected = dict(document)
+    expected["tabs"] = [dict(document["tabs"][0], charts=[
+        {**generic_spec(), "position": 0},
+    ])]
+    assert parsed == expected
     assert parsed["version"] == FORMAT_VERSION
 
     assert save_named("example", document) == "example"
@@ -195,7 +199,7 @@ def test_new_config_schema_stores_visualisations_in_tabs_array():
 
     assert isinstance(parsed["tabs"], list)
     assert [tab["id"] for tab in parsed["tabs"]] == ["page-1"]
-    assert parsed["tabs"][0]["charts"] == [generic_spec()]
+    assert parsed["tabs"][0]["charts"] == [{**generic_spec(), "position": 0}]
     assert parsed["tabs"][0]["layout"]["graph-layout"] == "grid"
     assert parsed["layout"] == {}
     assert parsed["global_filters"] == {
@@ -226,7 +230,7 @@ def test_legacy_config_is_migrated_to_tab_array():
 
     assert isinstance(parsed["tabs"], list)
     assert parsed["tabs"][0]["id"] == "imported-visualisations"
-    assert parsed["tabs"][0]["charts"] == [generic_spec()]
+    assert parsed["tabs"][0]["charts"] == [{**generic_spec(), "position": 0}]
     assert parsed["tabs"][0]["layout"]["graph-layout"] == "grid"
     assert parsed["tabs"][1]["layout"] == {}
     assert parsed["layout"] == {}

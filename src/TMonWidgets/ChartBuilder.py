@@ -178,6 +178,13 @@ def normalise_spec(spec, df=None):
     if not x:
         return None
     spec = {"type": chart_type, "x": x, "y": y, "aggregation": aggregation}
+    # Persisted chart slot; after reflow it is a contiguous page-specific order.
+    try:
+        position = int(original.get("position"))
+    except (TypeError, ValueError):
+        position = None
+    if position is not None and position >= 0:
+        spec["position"] = position
     # Only labels actually written by a user are kept. An absent label must not appear
     # in the spec, so old links, configs and test expectations keep their short shape.
     for key in LABEL_KEYS:

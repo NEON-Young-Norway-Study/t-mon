@@ -87,7 +87,11 @@ def build_document(charts=None, filters=None, pages=None, layout=None,
     # argument only to migrate older callers/configs into the owning tab.
     legacy_layout = dict(layout or {})
     tabs = [dict(page) for page in pages or [] if isinstance(page, dict)]
-    extra_charts = list(charts or [])
+    for tab in tabs:
+        tab_charts = _clean_charts(tab.get("charts") or [])
+        tab["charts"] = [dict(chart, position=index)
+                          for index, chart in enumerate(tab_charts)]
+    extra_charts = [chart for chart in (charts or []) if isinstance(chart, dict)]
     extra_filters = list(filters or [])
     active_id = str(active_tab or "").removeprefix("page:")
     active_owner = next((tab for tab in tabs
@@ -108,7 +112,8 @@ def build_document(charts=None, filters=None, pages=None, layout=None,
         # current arrangement follows those items into that tab only.
         if legacy_layout and not owner.get("layout"):
             owner["layout"] = dict(legacy_layout)
-        owner["charts"] = list(owner.get("charts") or []) + extra_charts
+        owner["charts"] = [dict(chart, position=index) for index, chart in enumerate(
+            list(owner.get("charts") or []) + extra_charts)]
         owner["filters"] = list(owner.get("filters") or []) + extra_filters
     return {
         "version": FORMAT_VERSION,
@@ -171,10 +176,16 @@ def _clean_pages(value, layout=None):
         name = str(page.get("name") or "").strip()
         if not identifier or not name or identifier in seen_ids:
             continue
+        charts = _clean_charts(page.get("charts") or [])
+        # Position is a stable zero-based slot in this tab's chart sequence.
+        # The renderer maps that sequence into the selected layout, so changing
+        # a layout reflows charts without losing their order.
+        for position, chart in enumerate(charts):
+            chart["position"] = position
         cleaned = {
             "id": identifier,
             "name": name[:80],
-            "charts": _clean_charts(page.get("charts") or []),
+            "charts": charts,
             "filters": _clean_filters(page.get("filters") or []),
             "layout": dict(page.get("layout") or {}),
         }
