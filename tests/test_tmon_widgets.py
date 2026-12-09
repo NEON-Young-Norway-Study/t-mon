@@ -285,7 +285,7 @@ def test_graph_layout_limits_twelve_graphs_per_page():
 
 def test_graph_layout_modes():
     one = TMonWidget.arrange_graphs(_graph_content(5), 'one', 3, 2, 1)
-    assert len([c for c in one.children if isinstance(c, dcc.Graph)]) == 1
+    assert len([c for c in one.children if isinstance(c, dcc.Graph)]) == 5
     vertical = TMonWidget.arrange_graphs(_graph_content(5), 'vertical', 3, 2, 1)
     assert len([c for c in vertical.children if isinstance(c, dcc.Graph)]) == 3
     assert vertical.style['gridTemplateColumns'] == 'repeat(1, minmax(0, 1fr))'
@@ -415,6 +415,70 @@ def test_session_dashboard_has_no_default_tab(monkeypatch):
     assert value == 'home_tab'
 
 
+def test_update_tab_loads_simva_dashboard_from_full_url_and_query_tab(monkeypatch):
+    import dash
+
+    dashboard = {
+        'version': 1,
+        'active_tab': 'home_tab',
+        'tabs': [{'id': 'imported-visualisations',
+                  'name': 'Imported visualisations',
+                  'charts': [
+                      {'type': 'bar', 'x': 'timestamp',
+                       'y': TMonWidget.COUNT_LABEL, 'aggregation': 'count'},
+                      {'type': 'bar', 'x': 'authority.objectType',
+                       'y': 'result.score.scaled', 'aggregation': 'count'},
+                  ],
+                  'filters': [],
+                  'layout': {'graph-layout': 'one', 'graph-rows': 1,
+                             'graph-columns': 1, 'graph-page': 1}}],
+        'layout': {'graph-layout': 'one'},
+    }
+    calls = []
+    monkeypatch.setattr(TMonWidget, 'load_dashboard',
+                        lambda dashboard_id, simlet_id, session_id:
+                        calls.append((dashboard_id, simlet_id, session_id)) or dashboard)
+    monkeypatch.setattr(
+        dash, 'callback_context',
+        type('Ctx', (), {'triggered': [{'prop_id': 'output-t-mon.style'}]})())
+
+    full_path = '/simlet/1/session/1/dashboard/tt'
+    selected_tab, command = TMonWidget.update_tab(
+        {'display': 'block'}, None, '/dashboard/tab=home_tab', full_path,
+        '', '?tab=page%3Aimported-visualisations')
+
+    assert calls == [('tt', '1', '1')]
+    assert selected_tab == 'page:imported-visualisations'
+    assert command['config'] == dashboard
+
+    # Apply the restored dashboard stores, then draw the selected page. This
+    # guards against loading the right tab while leaving its charts out of the
+    # dashboard-pages store (which would render only the + slots).
+    monkeypatch.setattr(
+        dash, 'callback_context',
+        type('Ctx', (), {'triggered': [{'prop_id': 'config-command.data'}]})())
+    pages, _, _, _, _ = TMonWidget.update_page_state(
+        None, None, None, None, None, None, {'display': 'block'}, command,
+        None, None, None, selected_tab, None, None, None,
+        None, None, None, None, None, None,
+        [], [], [], None)
+    monkeypatch.setattr(
+        dash, 'callback_context',
+        type('Ctx', (), {'triggered': [{'prop_id': 'dashboard-pages.data'}]})())
+    monkeypatch.setattr(TMonWidgets, 'xapiData', [
+        {'timestamp': '2026-12-01T10:00:00Z',
+         'authority': {'objectType': 'Agent'},
+         'result': {'score': {'scaled': 0.75}}},
+        {'timestamp': '2026-12-01T10:01:00Z',
+         'authority': {'objectType': 'Agent'},
+         'result': {'score': {'scaled': 0.9}}},
+    ])
+    _, content = TMonWidget.update_output(
+        selected_tab, dashboard_pages=pages,
+        app_path=full_path + '?tab=page%3Aimported-visualisations')
+    assert len([node for node in _walk(content) if isinstance(node, dcc.Graph)]) == 2
+
+
 def test_update_tab_reads_search_separately_and_unwinds_repeated_query_markers(monkeypatch):
     import dash
 
@@ -452,6 +516,75 @@ def test_upload_dashboard_never_shows_simlet_tiles(monkeypatch):
     assert not links
     assert all(not str(getattr(link, 'href', '')).startswith('/simlet/')
                for link in anchors)
+
+
+def test_custom_page_renders_saved_chart_and_add_slot_without_data(monkeypatch):
+    import dash
+
+    # Saving a visualisation updates dashboard-pages. A subsequent redraw must
+    # render the saved chart even when the data has not arrived yet; otherwise
+    # the page appears to have kept only its + slot.
+    monkeypatch.setattr(TMonWidgets, 'xapiData', [])
+    monkeypatch.setattr(
+        dash, 'callback_context',
+        type('Ctx', (), {'triggered': [{'prop_id': 'item-add.n_clicks'}]})())
+    pages = [{'id': 'p1', 'name': 'Page', 'charts': [], 'filters': []}]
+    updated_pages, _, _, _, _ = TMonWidget.update_page_state(
+        None, None, None, 1, None, None, {'display': 'block'}, None,
+        None, None, 0, 'page:p1', 'page:p1', None, None,
+        'bar', None, 'actor.name', None, None, None,
+        pages, [], [], None,
+        item_title='Statements by player', item_y=TMonWidget.COUNT_LABEL,
+        item_aggregation='count')
+
+    assert len(updated_pages[0]['charts']) == 1
+    monkeypatch.setattr(
+        dash, 'callback_context',
+        type('Ctx', (), {'triggered': [{'prop_id': 'dashboard-pages.data'}]})())
+    _, content = TMonWidget.update_output(
+        'page:p1', dashboard_pages=updated_pages, edit_mode=True)
+
+    assert any(isinstance(node, dcc.Graph) for node in _walk(content))
+    assert any(isinstance(node, html.Button)
+               and isinstance(getattr(node, 'id', None), dict)
+               and node.id.get('type') == 'item-add-slot'
+               for node in _walk(content))
+
+
+def test_imported_page_charts_render_from_saved_page_with_dashboard_url(monkeypatch):
+    import dash
+
+    monkeypatch.setattr(
+        dash, 'callback_context',
+        type('Ctx', (), {'triggered': [{'prop_id': 'dashboard-pages.data'}]})())
+    monkeypatch.setattr(TMonWidgets, 'xapiData', [
+        {'timestamp': '2026-12-01T10:00:00Z',
+         'authority': {'objectType': 'Agent'},
+         'result': {'score': {'scaled': 0.75}}},
+        {'timestamp': '2026-12-01T10:01:00Z',
+         'authority': {'objectType': 'Agent'},
+         'result': {'score': {'scaled': 0.9}}},
+    ])
+    page = {
+        'id': 'imported-visualisations', 'name': 'Imported visualisations',
+        'charts': [
+            {'type': 'bar', 'x': 'timestamp',
+             'y': TMonWidget.COUNT_LABEL, 'aggregation': 'count'},
+            {'type': 'bar', 'x': 'authority.objectType',
+             'y': 'result.score.scaled', 'aggregation': 'count'},
+        ],
+        'filters': [],
+        'layout': {'graph-layout': 'one', 'graph-rows': 1,
+                   'graph-columns': 1, 'graph-page': 1},
+    }
+
+    _, content = TMonWidget.update_output(
+        'page:imported-visualisations',
+        app_path='/simlet/17/dashboard/default',
+        dashboard_pages=[page], edit_mode=False)
+
+    graphs = [node for node in _walk(content) if isinstance(node, dcc.Graph)]
+    assert len(graphs) == 2
 
 
 def test_custom_page_saved_one_layout_is_not_overridden_by_stale_grid_controls(monkeypatch):

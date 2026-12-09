@@ -114,6 +114,14 @@ def test_build_chart_counting_bar():
     assert isinstance(fig, go.Figure)
 
 
+def test_build_chart_counting_aggregation_ignores_selected_y_column():
+    spec = {"type": "bar", "x": "actor.name", "y": "score",
+            "aggregation": "count"}
+    figure = build_chart(sample_df(), spec)
+    assert isinstance(figure, go.Figure)
+    assert list(figure.data[0].y) == [2, 1]
+
+
 def test_build_chart_measured_line():
     spec = {"type": "line", "x": "actor.name", "y": "score", "aggregation": "sum"}
     fig = build_chart(sample_df(), spec)

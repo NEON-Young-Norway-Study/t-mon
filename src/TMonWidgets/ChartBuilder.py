@@ -243,9 +243,11 @@ def build_chart(df, spec):
     if spec is None or df is None or df.empty:
         return no_data_figure(10)
     x, y, aggregation = spec["x"], spec["y"], spec["aggregation"]
-    counting = y == COUNT_LABEL
+    counting = y == COUNT_LABEL or aggregation == "count"
     if counting:
-        # Without a value to reduce, the only thing left to count is the statements.
+        # Counting is a complete aggregation in its own right. The form may
+        # retain a numeric y selection while count is selected, so do not route
+        # that combination through the measured-value reductions below.
         aggregation = "count"
     data = df.copy()
     x_full = {}

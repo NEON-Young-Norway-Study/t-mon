@@ -809,10 +809,11 @@ def update_dashboard_title(style, simlet_name, session_name):
     Input('output-t-mon', 'style'),
     Input('config-command', 'data'),
     [State('url-t-mon', 'pathname'), State('url', 'pathname'),
-     State('url-t-mon', 'search')],
+     State('url-t-mon', 'search'), State('url', 'search')],
     prevent_initial_call=True,
 )
-def update_tab(style, config_command, stateUrl, app_path=None, stateSearch=None):
+def update_tab(style, config_command, stateUrl, app_path=None, stateSearch=None,
+               app_search=None):
     """Select the tab and restore the dashboard named by the current URL."""
     triggered_prop_id = (dash.callback_context.triggered or [{}])[0].get('prop_id', '')
     if 'config-command' in triggered_prop_id and (config_command or {}).get('config'):
@@ -824,13 +825,23 @@ def update_tab(style, config_command, stateUrl, app_path=None, stateSearch=None)
     if style != {"display": "block"}:
         raise PreventUpdate
 
-    path = str(stateUrl or app_path or "")
+    # The outer browser URL carries the SIMVA identity used to locate the
+    # per-user dashboard file. The nested dashboard Location may instead be an
+    # internal route (for example `/dashboard/tab=home_tab`), so prefer the
+    # full outer path whenever it identifies a SIMVA dashboard.
+    outer_path = str(app_path or "")
+    internal_path = str(stateUrl or "")
+    path = (outer_path if dashboard_context(outer_path)
+            else internal_path or outer_path)
     search = str(stateSearch or '')
     path_only = path.split("?", 1)[0].split("#", 1)[0]
     dashboard_match = re.search(r"/dashboard/([^/?#]*)", path_only)
     has_dashboard = dashboard_match is not None
     dashboard_name = unquote(dashboard_match.group(1)) if dashboard_match else ""
-    requested_tab = get_value_from_url(search or path, "tab=")
+    requested_tab = (get_value_from_url(search, "tab=")
+                     or get_value_from_url(app_search, "tab=")
+                     or get_value_from_url(internal_path, "tab=")
+                     or get_value_from_url(outer_path, "tab="))
     config_command_value = no_update
     parsed = None
 
@@ -1713,6 +1724,8 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
     triggered_prop_id = triggered_prop_ids[0] if triggered_prop_ids else ''
     page_add_triggered = any('page-add.n_clicks' in prop_id
                               for prop_id in triggered_prop_ids)
+    config_command_triggered = any('config-command.data' in prop_id
+                                   for prop_id in triggered_prop_ids)
     pages = [dict(page) for page in (pages or []) if isinstance(page, dict)]
     charts = [spec for spec in (charts or []) if isinstance(spec, dict)]
     filters = [spec for spec in (filters or []) if isinstance(spec, dict)]
@@ -1730,7 +1743,7 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
     dashboard_changed = False
     selected_tab = no_update
 
-    if 'config-command' in triggered_prop_id and (config_command or {}).get('config'):
+    if config_command_triggered and (config_command or {}).get('config'):
         config = config_command['config']
         config_tabs = config.get('tabs') or []
         if isinstance(config_tabs, dict):
@@ -1767,10 +1780,8 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
             pages = imported_pages
             charts = imported_charts
             filters = imported_filters
-            if not isinstance(config_tabs, dict):
-                imported_layout = config.get('layout') or {}
-                for page in imported_pages:
-                    page.setdefault('layout', imported_layout)
+            # Per-page layout is carried by each imported page; the legacy
+            # top-level layout is not copied to all pages.
         # Loading a saved dashboard does not edit it. Explicit configuration
         # imports set ``persist`` and are saved after the stores are updated.
         dashboard_changed = bool(config_command.get('persist'))
@@ -2037,17 +2048,15 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
             status = I18n.t('dashboard.save_error')
         else:
             simlet_id, session_id, dashboard_id = identity
-            layout_values = page_layout_from_controls(
-                graph_layout, graph_rows, graph_columns, vertical_count,
-                horizontal_count, split_columns, split_counts or split_counts_data)
+            active_page_tab = (selected_tab if selected_tab is not no_update else tab)
+            active_page = page_by_key(pages, active_page_tab)
             if 'page-add' in triggered_prop_id or 'page-rename' in triggered_prop_id:
-                current_page = next((candidate for candidate in pages
-                                     if str(candidate.get('id')) ==
-                                     str((selected_tab if selected_tab is not no_update
-                                          else tab) or '').removeprefix(PAGE_TAB_PREFIX)),
-                                    None)
-                if current_page is not None:
-                    current_page['layout'] = layout_values
+                layout_values = page_layout_from_controls(
+                    graph_layout, graph_rows, graph_columns, vertical_count,
+                    horizontal_count, split_columns,
+                    split_counts or split_counts_data)
+                if active_page is not None:
+                    active_page['layout'] = layout_values
             query = dashboard_search or pathname or ''
             try:
                 actors = json.loads(get_value_from_url(query, 'actor=') or '[]')
@@ -2060,7 +2069,7 @@ def update_page_state(page_add_n, page_rename_n, page_delete_n, item_add_n,
             document = build_document(
                 charts=charts, filters=filters,
                 pages=pages,
-                layout=layout_values,
+                layout={},
                 header={'actor.name': actors, 'object.id': objects},
                 hidden=current_hidden_activities or [],
                 active_tab=(selected_tab if selected_tab is not no_update else tab),
@@ -2191,14 +2200,24 @@ def update_output(tab, lrs_data_version=None, hidden_activities=None, created_ch
         activity_ids = []
         active_charts, active_filters = [], []
         tab_def, page_def = None, None
+        # A saved custom-page chart must remain rendered even when the current
+        # statement set is empty (for example before data loads or after a
+        # selection is cleared). The chart builder supplies its no-data figure;
+        # do not let the empty-data branch hide the chart and leave only the +.
+        saved_page = page_by_key(dashboard_pages, tab) if isinstance(tab, str) else None
+        if saved_page is not None:
+            active_charts = list(saved_page.get('charts') or [])
+            active_filters = [spec for _, _, spec in filters_for_tab(
+                tab, dashboard_pages, page_filters)]
         selected = (definition_filter_values
                     if isinstance(definition_filter_values, dict) else {})
         chart_df = pd.DataFrame()
         has_data = False
 
-        if app_path:
-            # Even when no data is available yet, parse charts/filters from URL
-            # so they persist in the page for when data arrives later.
+        if app_path and saved_page is None:
+            # Links can carry charts and filters for legacy/shared dashboards.
+            # A saved custom page is authoritative, however: its persisted items
+            # must not be overwritten by an empty (or stale) URL while data loads.
             active_charts = created_charts_from_url(app_path)
             active_filters = page_filters_from_url(app_path)
 
@@ -2335,14 +2354,18 @@ def update_output(tab, lrs_data_version=None, hidden_activities=None, created_ch
             if 'graph-layout.value' not in triggered_prop_id:
                 page = page_by_key(dashboard_pages, tab) or {}
                 arrangement = page.get('layout') or {}
-                graph_layout = arrangement.get('graph-layout', graph_layout)
-                graph_rows = arrangement.get('graph-rows', graph_rows)
-                graph_columns = arrangement.get('graph-columns', graph_columns)
+                # Missing settings use per-page defaults, never controls left
+                # over from the previously selected tab.
+                graph_layout = arrangement.get('graph-layout', 'one')
+                graph_rows = arrangement.get('graph-rows', 3)
+                graph_columns = arrangement.get('graph-columns', 2)
                 graph_page = arrangement.get('graph-page', 1)
-                vertical_count = arrangement.get('graph-vertical-count', vertical_count)
-                horizontal_count = arrangement.get('graph-horizontal-count', horizontal_count)
-                split_columns = arrangement.get('graph-split-columns', split_columns)
-                split_counts = arrangement.get('graph-split-counts', split_counts)
+                vertical_count = arrangement.get(
+                    'graph-vertical-count', graph_rows if graph_layout == 'vertical' else 3)
+                horizontal_count = arrangement.get(
+                    'graph-horizontal-count', graph_columns if graph_layout == 'horizontal' else 2)
+                split_columns = arrangement.get('graph-split-columns', 2)
+                split_counts = arrangement.get('graph-split-counts', [2, 2])
         if graph_layout == 'vertical':
             graph_rows = vertical_count
         elif graph_layout == 'horizontal':
@@ -2701,7 +2724,10 @@ def arrange_graphs(content, layout, rows, columns, page, split_columns=2,
         rows_n, columns_n, page_n = 1, 1, 1
 
     if layout == 'one':
-        page_size, columns_n = 1, 1
+        # One means one full-width chart per row, not one chart per invisible
+        # page. The pager control is hidden, so paginating here would make every
+        # chart after the first inaccessible.
+        page_size, columns_n = MAX_GRAPHS_PER_PAGE, 1
     elif layout == 'vertical':
         page_size, columns_n = rows_n, 1
     elif layout == 'horizontal':
@@ -2760,7 +2786,8 @@ def arrange_graphs(content, layout, rows, columns, page, split_columns=2,
         import copy
         template = add_slots[-1]
         raw_target = str((getattr(template, 'id', None) or {}).get('index', ''))
-        slot_count = page_size if not graphs else max(1, page_size - len(shown))
+        slot_count = (1 if layout == 'one' else
+                      page_size if not graphs else max(1, page_size - len(shown)))
         copies = []
         for index in range(slot_count):
             button = copy.deepcopy(template)
@@ -4105,7 +4132,10 @@ def apply_config_layout(command, tab=None, pages=None):
         if not command or not command.get('config'):
             raise PreventUpdate
         config = command['config']
-        config_tab = config.get('active_tab') or tab
+        # The active tab is selected from the current full URL. Prefer that
+        # value when restoring layout; the saved active_tab is only a fallback
+        # for configs opened without an explicit tab selection.
+        config_tab = tab or config.get('active_tab')
         config_tabs = config.get('tabs') or []
         if isinstance(config_tabs, list) and isinstance(config_tab, str):
             selected_page = next((page for page in config_tabs
@@ -4115,8 +4145,7 @@ def apply_config_layout(command, tab=None, pages=None):
                                  None)
         else:
             selected_page = None
-        layout = ((selected_page or {}).get('layout')
-                  or config.get('layout') or {})
+        layout = (selected_page or {}).get('layout') or {}
     elif isinstance(tab, str) and tab.startswith(PAGE_TAB_PREFIX):
         page = page_by_key(pages, tab)
         if page is None:
@@ -4124,17 +4153,29 @@ def apply_config_layout(command, tab=None, pages=None):
         layout = page.get('layout') or {}
     else:
         raise PreventUpdate
-    legacy = tuple(layout.get(key, no_update) for key in
-                   ('graph-layout', 'graph-rows', 'graph-columns', 'graph-page'))
-    raw_counts = layout.get('graph-split-counts', [2, 2])
-    split_counts = (list(raw_counts) if isinstance(raw_counts, list) else [2, 2])[
-        :MAX_GRAPHS_PER_PAGE]
-    split_columns = min(MAX_GRAPHS_PER_PAGE,
-                        max(1, int(layout.get('graph-split-columns', 2) or 1)))
-    split_counts.extend([2] * (split_columns - len(split_counts)))
-    return (*legacy, layout.get('graph-vertical-count', 3),
-            layout.get('graph-horizontal-count', 2), split_columns,
-            split_counts, split_counts + [no_update] *
+
+    # The hidden controls are shared UI state, but their values are always
+    # restored from the selected page. A page with no layout starts from the
+    # standard defaults rather than inheriting the previous tab's settings or
+    # a dashboard-level legacy layout.
+    restored = page_layout_from_controls(
+        layout.get('graph-layout', 'one'), layout.get('graph-rows', 3),
+        layout.get('graph-columns', 2),
+        layout.get('graph-vertical-count', 3),
+        layout.get('graph-horizontal-count', 2),
+        layout.get('graph-split-columns', 2),
+        layout.get('graph-split-counts', [2, 2]))
+    try:
+        restored['graph-page'] = max(1, int(layout.get('graph-page', 1) or 1))
+    except (TypeError, ValueError):
+        restored['graph-page'] = 1
+    split_counts = restored['graph-split-counts']
+    return (restored['graph-layout'], restored['graph-rows'],
+            restored['graph-columns'], restored['graph-page'],
+            restored['graph-vertical-count'],
+            restored['graph-horizontal-count'],
+            restored['graph-split-columns'], split_counts,
+            split_counts + [no_update] *
             (MAX_GRAPHS_PER_PAGE - len(split_counts)))
 
 

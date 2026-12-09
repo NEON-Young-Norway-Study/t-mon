@@ -161,6 +161,28 @@ def test_config_round_trip_preserves_pages_charts_filters_and_layout(monkeypatch
     assert list_saved() == []
 
 
+def test_each_tab_keeps_its_own_layout_without_a_dashboard_layout():
+    first_layout = {"graph-layout": "grid", "graph-rows": 2,
+                    "graph-columns": 3}
+    second_layout = {"graph-layout": "vertical", "graph-rows": 4,
+                     "graph-columns": 1}
+    document = build_document(
+        pages=[
+            {"id": "first", "name": "First", "charts": [], "filters": [],
+             "layout": first_layout},
+            {"id": "second", "name": "Second", "charts": [], "filters": [],
+             "layout": second_layout},
+        ],
+        layout={"graph-layout": "horizontal", "graph-columns": 5},
+        active_tab="page:first",
+    )
+    parsed = parse_document(serialize(document))
+
+    assert parsed["tabs"][0]["layout"] == first_layout
+    assert parsed["tabs"][1]["layout"] == second_layout
+    assert parsed["layout"] == {}
+
+
 def test_new_config_schema_stores_visualisations_in_tabs_array():
     page = {"id": "page-1", "name": "Page one", "icon": "icon.svg",
             "charts": [generic_spec()], "filters": [],
@@ -175,6 +197,7 @@ def test_new_config_schema_stores_visualisations_in_tabs_array():
     assert [tab["id"] for tab in parsed["tabs"]] == ["page-1"]
     assert parsed["tabs"][0]["charts"] == [generic_spec()]
     assert parsed["tabs"][0]["layout"]["graph-layout"] == "grid"
+    assert parsed["layout"] == {}
     assert parsed["global_filters"] == {
         "actor.name": ["Alice"], "object.id": ["game-1"]}
     assert "header" not in document
@@ -204,7 +227,9 @@ def test_legacy_config_is_migrated_to_tab_array():
     assert isinstance(parsed["tabs"], list)
     assert parsed["tabs"][0]["id"] == "imported-visualisations"
     assert parsed["tabs"][0]["charts"] == [generic_spec()]
-    assert parsed["tabs"][1]["layout"]["graph-layout"] == "grid"
+    assert parsed["tabs"][0]["layout"]["graph-layout"] == "grid"
+    assert parsed["tabs"][1]["layout"] == {}
+    assert parsed["layout"] == {}
     assert parsed["global_filters"]["actor.name"] == ["Alice"]
 
 
@@ -328,7 +353,8 @@ def test_current_config_contains_everything_that_defines_a_page():
     assert custom_page["charts"][0]["type"] == "bar"
     assert custom_page["charts"][0]["x"] == "actor.name"
     assert custom_page["filters"][0]["column"] == "actor.name"
-    assert parsed["layout"]["graph-layout"] == "one"
+    assert custom_page["layout"]["graph-layout"] == "one"
+    assert parsed["layout"] == {}
     assert parsed["global_filters"]["actor.name"] == ["a"]
     assert parsed["hidden_activities"] == ["hidden"]
 

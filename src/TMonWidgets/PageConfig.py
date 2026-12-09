@@ -83,12 +83,17 @@ def build_document(charts=None, filters=None, pages=None, layout=None,
                    header=None, hidden=None, active_tab=None,
                    default_graph_overrides=None):
     """Build a dashboard document with charts and filters owned by its tabs."""
-    layout = dict(layout or {})
+    # Layout belongs to its tab, never to the dashboard as a whole. Keep the
+    # argument only to migrate older callers/configs into the owning tab.
+    legacy_layout = dict(layout or {})
     tabs = [dict(page) for page in pages or [] if isinstance(page, dict)]
-    for tab in tabs:
-        tab.setdefault("layout", dict(layout))
     extra_charts = list(charts or [])
     extra_filters = list(filters or [])
+    active_id = str(active_tab or "").removeprefix("page:")
+    active_owner = next((tab for tab in tabs
+                         if str(tab.get("id")) == active_id), None)
+    if active_owner is not None and legacy_layout and not active_owner.get("layout"):
+        active_owner["layout"] = dict(legacy_layout)
     if extra_charts or extra_filters:
         active_id = str(active_tab or "").removeprefix("page:")
         owner = next((tab for tab in tabs if str(tab.get("id")) == active_id), None)
@@ -97,8 +102,12 @@ def build_document(charts=None, filters=None, pages=None, layout=None,
         if owner is None:
             owner = {"id": "imported-visualisations",
                      "name": "Imported visualisations", "icon": "",
-                     "charts": [], "filters": [], "layout": dict(layout)}
+                     "charts": [], "filters": [], "layout": {}}
             tabs.append(owner)
+        # Legacy root-level items are attached to one owner tab, and their
+        # current arrangement follows those items into that tab only.
+        if legacy_layout and not owner.get("layout"):
+            owner["layout"] = dict(legacy_layout)
         owner["charts"] = list(owner.get("charts") or []) + extra_charts
         owner["filters"] = list(owner.get("filters") or []) + extra_filters
     return {
@@ -111,7 +120,7 @@ def build_document(charts=None, filters=None, pages=None, layout=None,
         },
         "default_graph_overrides": _clean_overrides(default_graph_overrides or {}),
         "hidden_activities": list(hidden or []),
-        "layout": layout,
+        "layout": {},
     }
 
 
@@ -146,7 +155,11 @@ def _clean_filters(value):
 
 
 def _clean_pages(value, layout=None):
-    """Normalize the current tab array and discard invalid entries."""
+    """Normalize the current tab array and discard invalid entries.
+
+    ``layout`` is accepted for compatibility with legacy callers but is not
+    inherited: each page owns its layout independently.
+    """
     if not isinstance(value, list):
         raise ValueError("tabs must be a list")
     cleaned_tabs = []
@@ -163,7 +176,7 @@ def _clean_pages(value, layout=None):
             "name": name[:80],
             "charts": _clean_charts(page.get("charts") or []),
             "filters": _clean_filters(page.get("filters") or []),
-            "layout": dict(page.get("layout") or layout or {}),
+            "layout": dict(page.get("layout") or {}),
         }
         if "icon" in page:
             cleaned["icon"] = str(page.get("icon") or "")[:512]
@@ -199,7 +212,9 @@ def parse_document(text):
     hidden = raw.get("hidden_activities") if isinstance(raw.get("hidden_activities"), list) else []
     layout = raw.get("layout") if isinstance(raw.get("layout"), dict) else {}
     if legacy_tabs:
-        # Migrate older root-level visualisations to a regular user tab.
+        # Migrate older root-level visualisations to a regular user tab. The
+        # legacy dashboard layout stays at the document level; it is not copied
+        # onto unrelated custom tabs.
         source_tabs = list(raw_tabs.get("custom") or [])
         if legacy_charts or legacy_filters:
             source_tabs.insert(0, {
@@ -210,7 +225,7 @@ def parse_document(text):
             })
     else:
         source_tabs = list(raw_tabs) if isinstance(raw_tabs, list) else []
-    cleaned_tabs = _clean_pages(source_tabs, layout=layout)
+    cleaned_tabs = _clean_pages(source_tabs)
     return {
         "version": FORMAT_VERSION,
         "active_tab": str(raw.get("active_tab") or ""),
@@ -221,7 +236,10 @@ def parse_document(text):
         },
         "default_graph_overrides": _clean_overrides(raw.get("default_graph_overrides") or {}),
         "hidden_activities": [str(value) for value in hidden],
-        "layout": {key: value for key, value in layout.items() if key in LAYOUT_KEYS},
+        # Do not retain a dashboard-wide arrangement; page layouts live only
+        # under their owning tab. Legacy layouts are migrated above when there
+        # are root-level charts to associate them with.
+        "layout": {},
     }
 
 
